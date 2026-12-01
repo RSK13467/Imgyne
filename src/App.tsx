@@ -9,9 +9,13 @@ import {
   Sparkles,
   HelpCircle,
   Sliders,
+  FileImage,
+  FileCode2,
+  Printer,
 } from "lucide-react";
 import { STUDIO_MODES, PALETTE_THEMES, AIDA_COUNTS, type StudioMode } from "@/lib/presets";
 import { pickImageFile, decodeFileToRgba } from "@/lib/filePicker";
+import { exportSvgFromCanvas, exportRasterFromCanvas, exportPrintablePdfPages } from "@/lib/exporters";
 import { useEngineWorker } from "@/hooks/useEngineWorker";
 import { usePwaInstall } from "@/hooks/usePwaInstall";
 import { CanvasStage } from "@/components/viewport/CanvasStage";
@@ -27,11 +31,18 @@ export function App() {
   });
 
   const [menuOpen, setMenuOpen] = useState(false);
-  const [mode, setMode] = useState<StudioMode>("paint-by-number");
+  const [mode, setMode] = useState<StudioMode>(() => {
+    if (typeof window !== "undefined") {
+      const m = new URLSearchParams(window.location.search).get("mode") as StudioMode | null;
+      if (m && STUDIO_MODES.some((item) => item.id === m)) return m;
+    }
+    return "paint-by-number";
+  });
   const [colorCount, setColorCount] = useState(16);
   const [activeColorIndex, setActiveColorIndex] = useState(1);
   const [themePreset, setThemePreset] = useState<string>(PALETTE_THEMES[0]);
   const [aidaCount, setAidaCount] = useState<number>(14);
+  const [printPages, setPrintPages] = useState<2 | 3>(3);
   const [brightness, setBrightness] = useState(0);
   const [contrast, setContrast] = useState(1);
   const [saturation, setSaturation] = useState(1);
@@ -159,11 +170,23 @@ export function App() {
     }
   };
 
+  const getStageCanvas = (): HTMLCanvasElement | null =>
+    document.querySelector('[aria-label="Live Preview Stage"] canvas');
+
+  const handleExport = (kind: "svg" | "png" | "print") => {
+    const canvas = getStageCanvas();
+    if (!canvas) return;
+    if (kind === "svg") exportSvgFromCanvas(canvas, `imgyne-${mode}.svg`);
+    else if (kind === "png") exportRasterFromCanvas(canvas, "image/png", 2, `imgyne-${mode}-2x.png`);
+    else exportPrintablePdfPages(canvas, printPages, mode, `imgyne-${mode}.pdf`);
+  };
+
+  const activeModeObj = STUDIO_MODES.find((m) => m.id === mode);
+
   return (
     <div className="min-h-screen flex flex-col">
       <JsonLdSchema />
 
-      {/* Header */}
       <header
         aria-label="Site Header"
         className="sticky top-0 z-40 glass-panel border-b px-4 py-3 flex items-center justify-between gap-3"
@@ -174,9 +197,11 @@ export function App() {
             alt="Imgyne logo"
             className="h-7 w-7 rounded-lg shrink-0"
           />
-          <span className="text-lg font-bold tracking-tight truncate">Imgyne</span>
-          <span className="hidden sm:inline-flex items-center rounded-full bg-sky-500/10 px-2.5 py-0.5 text-xs font-medium text-sky-600 dark:text-sky-400">
-            100% Client-Side
+          <span className="text-base sm:text-lg font-bold tracking-tight truncate">
+            Imgyne | Image Processing Engine - Client-side
+          </span>
+          <span className="hidden xl:inline-flex items-center rounded-full bg-sky-500/10 px-2.5 py-0.5 text-xs font-medium text-sky-600 dark:text-sky-400">
+            Client-Side Compute
           </span>
         </div>
 
@@ -192,7 +217,6 @@ export function App() {
             </button>
           )}
 
-          {/* Device-optimized Dark / Light Mode button next to 3-dot menu */}
           <button
             type="button"
             onClick={() => setDarkMode((prev) => !prev)}
@@ -202,7 +226,6 @@ export function App() {
             {darkMode ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-slate-700" />}
           </button>
 
-          {/* 3-dot menu button scrolling to aria-labelled sections */}
           <div className="relative">
             <button
               type="button"
@@ -218,7 +241,7 @@ export function App() {
               <div
                 role="menu"
                 aria-label="Jump to Sections"
-                className="absolute right-0 mt-2 w-52 rounded-2xl glass-panel p-1.5 shadow-xl z-50"
+                className="absolute right-0 mt-2 w-56 rounded-2xl glass-panel p-1.5 shadow-xl z-50"
               >
                 <button
                   type="button"
@@ -262,29 +285,54 @@ export function App() {
         </div>
       </header>
 
-      {/* Main Studio Workspace: Desktop = Left Controls / Right Preview; Mobile = Stacked Preview Above Controls */}
       <main className="flex-1">
-        <section
-          aria-label="Studio Workspace"
-          className="mx-auto max-w-7xl px-4 py-6"
-        >
+        <section aria-label="Studio Workspace" className="mx-auto max-w-7xl px-4 py-6">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
-                Pattern, Mosaic &amp; Line-Art Studio
+                Imgyne | Image Processing Engine - Client-side
               </h1>
               <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-                Build paint-by-number templates, grid mosaics, cross-stitch charts, dot-to-dots, and sketches locally.
+                {activeModeObj?.summary} Runs locally in your browser via WebAssembly and Web Workers.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={handleOpenPicker}
-              className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-500 transition-colors"
-            >
-              <Upload className="h-4 w-4" />
-              Open Image
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleOpenPicker}
+                className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-500 transition-colors"
+              >
+                <Upload className="h-4 w-4" />
+                Open Image
+              </button>
+              <button
+                type="button"
+                disabled={!imageLoaded}
+                onClick={() => handleExport("png")}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300/70 dark:border-slate-700 px-3 py-2 text-xs font-medium disabled:opacity-40"
+              >
+                <FileImage className="h-4 w-4" />
+                2x PNG
+              </button>
+              <button
+                type="button"
+                disabled={!imageLoaded}
+                onClick={() => handleExport("svg")}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300/70 dark:border-slate-700 px-3 py-2 text-xs font-medium disabled:opacity-40"
+              >
+                <FileCode2 className="h-4 w-4" />
+                SVG
+              </button>
+              <button
+                type="button"
+                disabled={!imageLoaded}
+                onClick={() => handleExport("print")}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300/70 dark:border-slate-700 px-3 py-2 text-xs font-medium disabled:opacity-40"
+              >
+                <Printer className="h-4 w-4" />
+                {printPages}-Page Kit
+              </button>
+            </div>
           </div>
 
           {statusNotice && (
@@ -294,7 +342,6 @@ export function App() {
           )}
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Adjustments & Options: Left on Desktop (lg:order-1), Below Preview on Mobile (order-2) */}
             <aside
               aria-label="Adjustments and Options"
               className="order-2 lg:order-1 lg:col-span-5 glass-panel rounded-2xl p-4 sm:p-5 space-y-5"
@@ -355,25 +402,45 @@ export function App() {
                 </div>
               </div>
 
-              {mode === "cross-stitch" && (
+              <div className="grid grid-cols-2 gap-3">
+                {mode === "cross-stitch" && (
+                  <div>
+                    <label htmlFor="aida-count" className="block text-xs font-medium mb-1">
+                      AIDA Cloth Count
+                    </label>
+                    <select
+                      id="aida-count"
+                      value={aidaCount}
+                      onChange={(e) => setAidaCount(Number(e.target.value))}
+                      className="w-full rounded-xl border border-slate-300/70 dark:border-slate-700 bg-transparent px-2.5 py-1.5 text-xs"
+                    >
+                      {AIDA_COUNTS.map((c) => (
+                        <option key={c} value={c} className="bg-slate-900 text-white">
+                          {c}-Count AIDA
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div>
-                  <label htmlFor="aida-count" className="block text-xs font-medium mb-1">
-                    AIDA Cloth Count
+                  <label htmlFor="print-layout" className="block text-xs font-medium mb-1">
+                    Printable Sheet Layout
                   </label>
                   <select
-                    id="aida-count"
-                    value={aidaCount}
-                    onChange={(e) => setAidaCount(Number(e.target.value))}
+                    id="print-layout"
+                    value={printPages}
+                    onChange={(e) => setPrintPages(Number(e.target.value) as 2 | 3)}
                     className="w-full rounded-xl border border-slate-300/70 dark:border-slate-700 bg-transparent px-2.5 py-1.5 text-xs"
                   >
-                    {AIDA_COUNTS.map((c) => (
-                      <option key={c} value={c} className="bg-slate-900 text-white">
-                        {c}-Count AIDA
-                      </option>
-                    ))}
+                    <option value={2} className="bg-slate-900 text-white">
+                      2-Page (Worksheet + Key)
+                    </option>
+                    <option value={3} className="bg-slate-900 text-white">
+                      3-Page (+ Solution Guide)
+                    </option>
                   </select>
                 </div>
-              )}
+              </div>
 
               <div className="space-y-3 pt-2 border-t border-slate-300/50 dark:border-slate-700/60">
                 <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -503,7 +570,6 @@ export function App() {
               </div>
             </aside>
 
-            {/* Preview Stage: Right on Desktop (lg:order-2), Top on Mobile (order-1) */}
             <div
               aria-label="Live Preview Stage"
               className="order-1 lg:order-2 lg:col-span-7 glass-panel rounded-2xl p-3 sm:p-4 space-y-3"
@@ -544,35 +610,51 @@ export function App() {
           </div>
         </section>
 
-        {/* Features and Information */}
         <section
           aria-label="Features and Information"
           className="mx-auto max-w-7xl px-4 py-10 border-t border-slate-200/70 dark:border-slate-800/80"
         >
-          <h2 className="text-xl font-bold mb-4">Features &amp; Craft Workflows</h2>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <h2 className="text-xl font-bold mb-4">Features, Craft Workflows &amp; Engine Details</h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             <article className="glass-panel rounded-2xl p-5">
-              <h3 className="font-semibold text-base">Paint-by-Number &amp; Line Art</h3>
+              <h3 className="font-semibold text-base">Paint-by-Number &amp; Mystery Modes</h3>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                Convert everyday photos into numbered color worksheets, mystery mosaics, dot-to-dot sheets, or high-contrast black-and-white outlines.
+                Generate numbered paint regions, mystery mosaics, or sequential dot-to-dot worksheets with adjustable minimum region sizes to clean out tiny speckles.
               </p>
             </article>
             <article className="glass-panel rounded-2xl p-5">
-              <h3 className="font-semibold text-base">Geometric Grids &amp; Cross-Stitch</h3>
+              <h3 className="font-semibold text-base">Mosaic Meshes &amp; Cross-Stitch</h3>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                Work with hexagonal, triangular, square, diamond, and Voronoi layouts alongside AIDA cloth counts and DMC thread matching.
+                Switch between hexagonal, triangular, square, diamond, and Voronoi cells, or configure AIDA fabric counts and DMC thread palettes for needlework charts.
               </p>
             </article>
             <article className="glass-panel rounded-2xl p-5">
-              <h3 className="font-semibold text-base">Local Privacy &amp; Offline Ready</h3>
+              <h3 className="font-semibold text-base">Edge Sketch &amp; Printable Kits</h3>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                Your images stay on your device. Once cached as a Progressive Web App, Imgyne opens and runs without requiring a constant connection.
+                Extract crisp black-and-white outlines using Sobel edge detection and export 2x raster images, SVG files, or multi-page printable sheets.
+              </p>
+            </article>
+            <article className="glass-panel rounded-2xl p-5">
+              <h3 className="font-semibold text-base">SIMD &amp; Worker Speed</h3>
+              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+                Heavy image passes run inside a dedicated Web Worker backed by WebAssembly and vector math so interface controls stay responsive while images update.
+              </p>
+            </article>
+            <article className="glass-panel rounded-2xl p-5">
+              <h3 className="font-semibold text-base">Motion-Safe &amp; Accessible Layout</h3>
+              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+                Respects reduced-motion preferences, includes sticky-header scroll padding, supports dark and light themes, and keeps a fixed preview stage frame.
+              </p>
+            </article>
+            <article className="glass-panel rounded-2xl p-5">
+              <h3 className="font-semibold text-base">Zero Server Uploads</h3>
+              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+                Photos are decoded and processed on your device. Recent project metadata is stored locally in IndexedDB, and cached assets work offline after first load.
               </p>
             </article>
           </div>
         </section>
 
-        {/* FAQs */}
         <section
           aria-label="Frequently Asked Questions"
           className="mx-auto max-w-7xl px-4 py-10 border-t border-slate-200/70 dark:border-slate-800/80"
@@ -584,30 +666,53 @@ export function App() {
                 Are my uploaded photos sent to a remote server?
               </summary>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                No. Image decoding, filtering, and pattern generation run locally in your browser.
+                No. All image decoding, color adjustments, region fills, and pattern modes run directly on your device in the browser.
               </p>
             </details>
             <details className="glass-panel rounded-2xl p-4">
               <summary className="font-medium cursor-pointer">
-                Can I install Imgyne on mobile or desktop?
+                How does Imgyne stay fast on large or detailed photos?
               </summary>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                Yes. Use the Install App prompt when available or add Imgyne to your home screen from your browser menu to use it as a standalone PWA.
+                Images are normalized safely on load and processed inside a Web Worker with WebAssembly and vector kernels so UI controls remain responsive.
               </p>
             </details>
             <details className="glass-panel rounded-2xl p-4">
               <summary className="font-medium cursor-pointer">
-                Why does the preview frame stay a fixed size on screen?
+                Can I install Imgyne on mobile or desktop and use it offline?
               </summary>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                A fixed stage area per screen size prevents oversized or narrow images from pushing controls off-screen or breaking mobile and desktop layouts.
+                Yes. Imgyne uses a PWA manifest (`manifest.json`) and Service Worker caching so you can install it on supported devices and reopen cached app assets offline.
+              </p>
+            </details>
+            <details className="glass-panel rounded-2xl p-4">
+              <summary className="font-medium cursor-pointer">
+                How does Imgyne handle reduced-motion accessibility settings?
+              </summary>
+              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+                Smooth scrolling is only enabled when motion is permitted (`prefers-reduced-motion: no-preference`), and `scroll-padding-top` prevents the sticky header from covering jump targets.
+              </p>
+            </details>
+            <details className="glass-panel rounded-2xl p-4">
+              <summary className="font-medium cursor-pointer">
+                Why does the preview stage keep a fixed height per device size?
+              </summary>
+              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+                A consistent preview frame per breakpoint keeps controls easy to reach on phones, tablets, and desktops without layout jumps when opening tall or wide images.
+              </p>
+            </details>
+            <details className="glass-panel rounded-2xl p-4">
+              <summary className="font-medium cursor-pointer">
+                What export formats can I generate from my canvas?
+              </summary>
+              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+                You can export 2x PNG images, SVG wrappers, or multi-page printable sheet kits (2-page or 3-page layout) directly from the top action bar.
               </p>
             </details>
           </div>
         </section>
       </main>
 
-      {/* Footer */}
       <footer
         aria-label="Site Footer"
         className="glass-panel border-t px-4 py-5 text-center text-xs sm:text-sm text-slate-600 dark:text-slate-400"
