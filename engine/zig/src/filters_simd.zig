@@ -1,4 +1,5 @@
 const std = @import("std");
+const Vec16u8 = @Vector(16, u8);
 
 pub fn sobelEdges(
     gray_ptr: [*]const u8,
@@ -17,16 +18,16 @@ pub fn sobelEdges(
 
         var x: usize = 1;
         while (x < width - 1) : (x += 1) {
-            const p00: i32 = @intFromFloat(@as(f32, @floatFromInt(gray_ptr[row_prev + x - 1])));
-            const p01: i32 = @intFromFloat(@as(f32, @floatFromInt(gray_ptr[row_prev + x])));
-            const p02: i32 = @intFromFloat(@as(f32, @floatFromInt(gray_ptr[row_prev + x + 1])));
+            const p00: i32 = @intCast(gray_ptr[row_prev + x - 1]);
+            const p01: i32 = @intCast(gray_ptr[row_prev + x]);
+            const p02: i32 = @intCast(gray_ptr[row_prev + x + 1]);
 
-            const p10: i32 = @intFromFloat(@as(f32, @floatFromInt(gray_ptr[row_curr + x - 1])));
-            const p12: i32 = @intFromFloat(@as(f32, @floatFromInt(gray_ptr[row_curr + x + 1])));
+            const p10: i32 = @intCast(gray_ptr[row_curr + x - 1]);
+            const p12: i32 = @intCast(gray_ptr[row_curr + x + 1]);
 
-            const p20: i32 = @intFromFloat(@as(f32, @floatFromInt(gray_ptr[row_next + x - 1])));
-            const p21: i32 = @intFromFloat(@as(f32, @floatFromInt(gray_ptr[row_next + x])));
-            const p22: i32 = @intFromFloat(@as(f32, @floatFromInt(gray_ptr[row_next + x + 1])));
+            const p20: i32 = @intCast(gray_ptr[row_next + x - 1]);
+            const p21: i32 = @intCast(gray_ptr[row_next + x]);
+            const p22: i32 = @intCast(gray_ptr[row_next + x + 1]);
 
             const gx = -p00 + p02 - 2 * p10 + 2 * p12 - p20 + p22;
             const gy = -p00 - 2 * p01 - p02 + p20 + 2 * p21 + p22;
@@ -46,15 +47,21 @@ pub fn gaussianBlurRgba(
     radius: usize,
 ) void {
     const r = @min(radius, 24);
+    const total_bytes = width * height * 4;
     if (r == 0 or width == 0 or height == 0) {
-        const total_bytes = width * height * 4;
-        @memcpy(dst_ptr[0..total_bytes], src_ptr[0..total_bytes]);
+        var i: usize = 0;
+        while (i + 16 <= total_bytes) : (i += 16) {
+            const chunk: Vec16u8 = src_ptr[i..][0..16].*;
+            dst_ptr[i..][0..16].* = chunk;
+        }
+        while (i < total_bytes) : (i += 1) {
+            dst_ptr[i] = src_ptr[i];
+        }
         return;
     }
 
     const window_f: f32 = @floatFromInt(r * 2 + 1);
 
-    // Horizontal pass into temp_ptr
     var y: usize = 0;
     while (y < height) : (y += 1) {
         var x: usize = 0;
@@ -84,7 +91,6 @@ pub fn gaussianBlurRgba(
         }
     }
 
-    // Vertical pass from temp_ptr into dst_ptr
     y = 0;
     while (y < height) : (y += 1) {
         var x: usize = 0;
