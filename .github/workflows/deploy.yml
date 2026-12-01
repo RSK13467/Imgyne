@@ -43,7 +43,7 @@ jobs:
 
       - name: Install frontend dependencies and build PWA
         run: |
-          npm ci
+          npm install --legacy-peer-deps
           npm run build
 
       - name: Deploy to Cloudflare Pages
