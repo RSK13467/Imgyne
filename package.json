@@ -32,7 +32,6 @@
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
     "vite-plugin-pwa": "^0.21.2",
-    "vite-plugin-top-level-await": "^1.4.4",
     "vite-plugin-wasm": "^3.4.1"
   }
 }
