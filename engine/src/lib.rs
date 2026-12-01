@@ -103,7 +103,7 @@ pub fn imgyne_apply_adjustments(
             px[2] = b.clamp(0.0, 255.0) as u8;
         });
 
-        if blur_radius > 0 {
+        let final_pixels = if blur_radius > 0 {
             let mut blurred = vec![0u8; adjusted.len()];
             let mut temp = vec![0u8; adjusted.len()];
             unsafe {
@@ -116,10 +116,26 @@ pub fn imgyne_apply_adjustments(
                     blur_radius as usize,
                 );
             }
-            st.rgba_pixels = blurred;
+            blurred
         } else {
-            st.rgba_pixels = adjusted;
+            adjusted
+        };
+
+        let colors = st.color_count.max(2) as usize;
+        let pixel_count = w * h;
+        let mut labels = vec![1u32; pixel_count];
+
+        for i in 0..pixel_count {
+            let p = i * 4;
+            let r = final_pixels[p] as usize;
+            let g = final_pixels[p + 1] as usize;
+            let b = final_pixels[p + 2] as usize;
+            let bin = ((r * 31 + g * 17 + b * 13) % colors) as u32 + 1;
+            labels[i] = bin;
         }
+
+        st.rgba_pixels = final_pixels;
+        st.region_labels = labels;
     });
 }
 
