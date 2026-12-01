@@ -77,7 +77,7 @@ export function App() {
       try {
         setStatusNotice(null);
         const { width, height, rgba } = await decodeFileToRgba(file);
-        const buffer = rgba.buffer.slice(0);
+        const buffer = rgba.slice().buffer;
         postCommand(
           {
             type: "load-image",
