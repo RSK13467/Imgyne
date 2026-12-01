@@ -1,20 +1,31 @@
 {
   "id": "/",
-  "name": "Imgyne | Image Processing Engine - PWA",
+  "name": "Imgyne | Image Processing Engine - Client-side",
   "short_name": "Imgyne",
-  "description": "Local-first studio for paint-by-number templates, geometric mosaics, cross-stitch charts, dot-to-dot sheets, and crisp line art.",
+  "description": "Local-first image processing studio for paint-by-number templates, geometric mosaics, cross-stitch charts, dot-to-dot sheets, and line art.",
   "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",
   "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
   "orientation": "any",
-  "lang": "en",
   "dir": "ltr",
+  "lang": "en",
   "background_color": "#090d16",
-  "theme_color": "#0ea5e9",
+  "theme_color": "#0284c7",
+  "categories": ["graphics", "design", "utilities", "photo"],
   "prefer_related_applications": false,
-  "categories": ["graphics", "design", "photo", "utilities"],
+  "launch_handler": {
+    "client_mode": ["navigate-existing", "auto"]
+  },
+  "edge_side_panel": {
+    "preferred_width": 420
+  },
   "icons": [
+    {
+      "src": "/favicon.ico",
+      "sizes": "48x48",
+      "type": "image/x-icon"
+    },
     {
       "src": "/assets/favicon-16x16.png",
       "sizes": "16x16",
@@ -46,24 +57,34 @@
   "shortcuts": [
     {
       "name": "Paint by Number",
-      "short_name": "PBN Studio",
-      "description": "Open Imgyne in Paint-by-Number mode",
+      "short_name": "PBN",
+      "description": "Open directly in Paint-by-Number mode",
       "url": "/?mode=paint-by-number",
       "icons": [{ "src": "/assets/android-chrome-192x192.png", "sizes": "192x192" }]
     },
     {
       "name": "Cross-Stitch Chart",
       "short_name": "Cross-Stitch",
-      "description": "Open Imgyne in AIDA & DMC Cross-Stitch mode",
+      "description": "Open AIDA & DMC cross-stitch chart builder",
       "url": "/?mode=cross-stitch",
       "icons": [{ "src": "/assets/android-chrome-192x192.png", "sizes": "192x192" }]
     },
     {
-      "name": "BW Line Art",
-      "short_name": "Outlines",
-      "description": "Convert photos to printable black-and-white outlines",
+      "name": "BW Outlined Sketch",
+      "short_name": "Sketch",
+      "description": "Extract high-contrast outlines for coloring",
       "url": "/?mode=sketch-sobel",
       "icons": [{ "src": "/assets/android-chrome-192x192.png", "sizes": "192x192" }]
+    }
+  ],
+  "file_handlers": [
+    {
+      "action": "/",
+      "accept": {
+        "image/png": [".png"],
+        "image/jpeg": [".jpg", ".jpeg"],
+        "image/webp": [".webp"]
+      }
     }
   ]
 }
