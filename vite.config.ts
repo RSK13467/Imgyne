@@ -14,35 +14,15 @@ export default defineConfig({
     topLevelAwait(),
     VitePWA({
       registerType: "autoUpdate",
+      manifest: false,
       includeAssets: [
         "favicon.ico",
+        "manifest.json",
         "assets/*.png",
         "fonts/*.woff2"
       ],
-      manifest: {
-        name: "Imgyne",
-        short_name: "Imgyne",
-        description:
-          "Local-first studio for paint-by-number templates, geometric mosaics, cross-stitch charts, dot-to-dot sheets, and line art.",
-        theme_color: "#0ea5e9",
-        background_color: "#0b0f17",
-        display: "standalone",
-        icons: [
-          {
-            src: "/assets/android-chrome-192x192.png",
-            sizes: "192x192",
-            type: "image/png"
-          },
-          {
-            src: "/assets/android-chrome-512x512.png",
-            sizes: "512x512",
-            type: "image/png",
-            purpose: "any maskable"
-          }
-        ]
-      },
       workbox: {
-        globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2,wasm}"],
+        globPatterns: ["**/*.{js,css,html,ico,json,png,svg,woff2,wasm}"],
         maximumFileSizeToCacheInBytes: 15 * 1024 * 1024
       }
     })
