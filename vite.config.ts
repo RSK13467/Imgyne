@@ -11,7 +11,6 @@ export default defineConfig({
     react(),
     tailwindcss(),
     wasm(),
-    topLevelAwait(),
     VitePWA({
       registerType: "autoUpdate",
       manifest: false,
