@@ -8,6 +8,14 @@ export interface AdjustmentPayload {
   saturation: number;
   blurRadius: number;
   minRegionArea: number;
+  cellSize: number;
+  outlineWidth: number;
+  edgeThreshold: number;
+  aidaCount: number;
+  showGrid: boolean;
+  showLabels: boolean;
+  labelScale: number;
+  mysteryConceal: boolean;
 }
 
 export type WorkerRequest =
@@ -24,6 +32,11 @@ export type WorkerRequest =
   | {
       type: "set-mode";
       mode: StudioMode;
+    }
+  | {
+      type: "set-palette";
+      colorCount: number;
+      activeColorIndex: number;
     }
   | {
       type: "adjustments";
