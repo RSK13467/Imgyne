@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview --port 4173",
-    "wasm:build": "cd engine && wasm-pack build --target web --out-dir ../src/wasm-pkg"
+    "wasm:build": "cd engine && wasm-pack build --target web --out-dir ../src/wasm-pkg -- --Z build-std=std,panic_abort"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.6",
@@ -32,6 +32,7 @@
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
     "vite-plugin-pwa": "^0.21.2",
+    "vite-plugin-top-level-await": "^1.4.4",
     "vite-plugin-wasm": "^3.4.1"
   }
 }
