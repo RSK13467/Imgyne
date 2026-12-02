@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 
 import init, {
+  initThreadPool,
   imgyne_init_panic_hook,
   imgyne_load_rgba,
   imgyne_set_mode,
@@ -63,6 +64,9 @@ async function ensureWasm() {
   if (wasmReady) return;
   await init();
   imgyne_init_panic_hook();
+  if (self.crossOriginIsolated) {
+    await initThreadPool(navigator.hardwareConcurrency || 4);
+  }
   wasmReady = true;
 }
 
