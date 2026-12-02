@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Moon,
   Sun,
@@ -12,6 +12,9 @@ import {
   FileImage,
   FileCode2,
   Printer,
+  Undo2,
+  Redo2,
+  Tag,
 } from "lucide-react";
 import { STUDIO_MODES, PALETTE_THEMES, AIDA_COUNTS, type StudioMode } from "@/lib/presets";
 import { pickImageFile, decodeFileToRgba } from "@/lib/filePicker";
@@ -21,6 +24,14 @@ import { usePwaInstall } from "@/hooks/usePwaInstall";
 import { CanvasStage } from "@/components/viewport/CanvasStage";
 import { JsonLdSchema } from "@/components/seo/JsonLdSchema";
 import { saveProjectRecord } from "@/store/indexedDbProjects";
+import type { AdjustmentPayload } from "@/workers/protocol";
+
+interface HistorySnapshot {
+  mode: StudioMode;
+  colorCount: number;
+  activeColorIndex: number;
+  adjustments: AdjustmentPayload;
+}
 
 export function App() {
   const [darkMode, setDarkMode] = useState<boolean>(() => {
@@ -43,18 +54,171 @@ export function App() {
   const [themePreset, setThemePreset] = useState<string>(PALETTE_THEMES[0]);
   const [aidaCount, setAidaCount] = useState<number>(14);
   const [printPages, setPrintPages] = useState<2 | 3>(3);
+
   const [brightness, setBrightness] = useState(0);
   const [contrast, setContrast] = useState(1);
   const [saturation, setSaturation] = useState(1);
   const [blurRadius, setBlurRadius] = useState(1);
   const [minRegionArea, setMinRegionArea] = useState(24);
+  const [cellSize, setCellSize] = useState(18);
+  const [outlineWidth, setOutlineWidth] = useState(1);
+  const [edgeThreshold, setEdgeThreshold] = useState(48);
+  const [showGrid, setShowGrid] = useState(true);
+  const [showLabels, setShowLabels] = useState(true);
+  const [labelScale, setLabelScale] = useState(1);
+  const [mysteryConceal, setMysteryConceal] = useState(true);
+
   const [zoom, setZoom] = useState(1);
   const [panX, setPanX] = useState(0);
   const [panY, setPanY] = useState(0);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
+  // Undo / Redo history stack
+  const [undoStack, setUndoStack] = useState<HistorySnapshot[]>([]);
+  const [redoStack, setRedoStack] = useState<HistorySnapshot[]>([]);
+  const rafRef = useRef<number | null>(null);
+
   const { isProcessing, imageLoaded, imageDimensions, postCommand } = useEngineWorker();
   const { canInstall, promptInstall } = usePwaInstall();
+
+  const buildAdjustments = useCallback(
+    (overrides?: Partial<AdjustmentPayload>): AdjustmentPayload => ({
+      brightness: overrides?.brightness ?? brightness,
+      contrast: overrides?.contrast ?? contrast,
+      saturation: overrides?.saturation ?? saturation,
+      blurRadius: overrides?.blurRadius ?? blurRadius,
+      minRegionArea: overrides?.minRegionArea ?? minRegionArea,
+      cellSize: overrides?.cellSize ?? cellSize,
+      outlineWidth: overrides?.outlineWidth ?? outlineWidth,
+      edgeThreshold: overrides?.edgeThreshold ?? edgeThreshold,
+      aidaCount: overrides?.aidaCount ?? aidaCount,
+      showGrid: overrides?.showGrid ?? showGrid,
+      showLabels: overrides?.showLabels ?? showLabels,
+      labelScale: overrides?.labelScale ?? labelScale,
+      mysteryConceal: overrides?.mysteryConceal ?? mysteryConceal,
+    }),
+    [
+      brightness,
+      contrast,
+      saturation,
+      blurRadius,
+      minRegionArea,
+      cellSize,
+      outlineWidth,
+      edgeThreshold,
+      aidaCount,
+      showGrid,
+      showLabels,
+      labelScale,
+      mysteryConceal,
+    ]
+  );
+
+  const recordSnapshot = useCallback(
+    (nextMode = mode, nextColors = colorCount, nextActive = activeColorIndex, nextAdj = buildAdjustments()) => {
+      setUndoStack((prev) => [
+        ...prev.slice(-29),
+        {
+          mode: nextMode,
+          colorCount: nextColors,
+          activeColorIndex: nextActive,
+          adjustments: nextAdj,
+        },
+      ]);
+      setRedoStack([]);
+    },
+    [mode, colorCount, activeColorIndex, buildAdjustments]
+  );
+
+  const scheduleAdjustments = useCallback(
+    (overrides?: Partial<AdjustmentPayload>, commitUndo = false) => {
+      const payload = buildAdjustments(overrides);
+      if (commitUndo) {
+        recordSnapshot(mode, colorCount, activeColorIndex, payload);
+      }
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+      }
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = null;
+        postCommand({ type: "adjustments", payload });
+      });
+    },
+    [buildAdjustments, recordSnapshot, mode, colorCount, activeColorIndex, postCommand]
+  );
+
+  const applySnapshotToEngine = useCallback(
+    (snap: HistorySnapshot) => {
+      setMode(snap.mode);
+      setColorCount(snap.colorCount);
+      setActiveColorIndex(snap.activeColorIndex);
+      setBrightness(snap.adjustments.brightness);
+      setContrast(snap.adjustments.contrast);
+      setSaturation(snap.adjustments.saturation);
+      setBlurRadius(snap.adjustments.blurRadius);
+      setMinRegionArea(snap.adjustments.minRegionArea);
+      setCellSize(snap.adjustments.cellSize);
+      setOutlineWidth(snap.adjustments.outlineWidth);
+      setEdgeThreshold(snap.adjustments.edgeThreshold);
+      setAidaCount(snap.adjustments.aidaCount);
+      setShowGrid(snap.adjustments.showGrid);
+      setShowLabels(snap.adjustments.showLabels);
+      setLabelScale(snap.adjustments.labelScale);
+      setMysteryConceal(snap.adjustments.mysteryConceal);
+
+      postCommand({ type: "set-mode", mode: snap.mode });
+      postCommand({
+        type: "set-palette",
+        colorCount: snap.colorCount,
+        activeColorIndex: snap.activeColorIndex,
+      });
+      postCommand({ type: "adjustments", payload: snap.adjustments });
+    },
+    [postCommand]
+  );
+
+  const handleUndo = useCallback(() => {
+    if (undoStack.length === 0) return;
+    const currentSnap: HistorySnapshot = {
+      mode,
+      colorCount,
+      activeColorIndex,
+      adjustments: buildAdjustments(),
+    };
+    const previous = undoStack[undoStack.length - 1];
+    setUndoStack((prev) => prev.slice(0, -1));
+    setRedoStack((prev) => [...prev.slice(-29), currentSnap]);
+    applySnapshotToEngine(previous);
+  }, [undoStack, mode, colorCount, activeColorIndex, buildAdjustments, applySnapshotToEngine]);
+
+  const handleRedo = useCallback(() => {
+    if (redoStack.length === 0) return;
+    const currentSnap: HistorySnapshot = {
+      mode,
+      colorCount,
+      activeColorIndex,
+      adjustments: buildAdjustments(),
+    };
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((prev) => prev.slice(0, -1));
+    setUndoStack((prev) => [...prev.slice(-29), currentSnap]);
+    applySnapshotToEngine(next);
+  }, [redoStack, mode, colorCount, activeColorIndex, buildAdjustments, applySnapshotToEngine]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleUndo, handleRedo]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -65,17 +229,27 @@ export function App() {
     }
   }, [darkMode]);
 
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    };
+  }, []);
+
   const handleCanvasReady = useCallback(
     (offscreen: OffscreenCanvas) => {
       postCommand({ type: "init", canvas: offscreen }, [offscreen]);
+      postCommand({ type: "set-mode", mode });
+      postCommand({ type: "set-palette", colorCount, activeColorIndex });
+      postCommand({ type: "adjustments", payload: buildAdjustments() });
     },
-    [postCommand]
+    [postCommand, mode, colorCount, activeColorIndex, buildAdjustments]
   );
 
   const handleFileSelected = useCallback(
     async (file: File) => {
       try {
         setStatusNotice(null);
+        recordSnapshot();
         const { width, height, rgba } = await decodeFileToRgba(file);
         const buffer = rgba.slice().buffer;
         postCommand(
@@ -87,6 +261,10 @@ export function App() {
           },
           [buffer]
         );
+        postCommand({ type: "set-mode", mode });
+        postCommand({ type: "set-palette", colorCount, activeColorIndex });
+        postCommand({ type: "adjustments", payload: buildAdjustments() });
+
         await saveProjectRecord({
           id: `${file.name}-${file.lastModified}`,
           name: file.name,
@@ -98,7 +276,7 @@ export function App() {
         setStatusNotice(err instanceof Error ? err.message : "Failed to load image.");
       }
     },
-    [mode, postCommand]
+    [mode, colorCount, activeColorIndex, postCommand, buildAdjustments, recordSnapshot]
   );
 
   const handleOpenPicker = useCallback(async () => {
@@ -109,27 +287,23 @@ export function App() {
   }, [handleFileSelected]);
 
   const handleModeChange = (nextMode: StudioMode) => {
+    recordSnapshot(nextMode, colorCount, activeColorIndex, buildAdjustments());
     setMode(nextMode);
     postCommand({ type: "set-mode", mode: nextMode });
   };
 
-  const applyCurrentAdjustments = (
-    nextB = brightness,
-    nextC = contrast,
-    nextS = saturation,
-    nextBlur = blurRadius,
-    nextArea = minRegionArea
-  ) => {
-    postCommand({
-      type: "adjustments",
-      payload: {
-        brightness: nextB,
-        contrast: nextC,
-        saturation: nextS,
-        blurRadius: nextBlur,
-        minRegionArea: nextArea,
-      },
-    });
+  const handleColorCountChange = (nextCount: number) => {
+    const nextActive = Math.min(activeColorIndex, nextCount);
+    recordSnapshot(mode, nextCount, nextActive, buildAdjustments());
+    setColorCount(nextCount);
+    setActiveColorIndex(nextActive);
+    postCommand({ type: "set-palette", colorCount: nextCount, activeColorIndex: nextActive });
+  };
+
+  const handleActiveColorChange = (nextIdx: number) => {
+    const clamped = Math.max(1, Math.min(colorCount, nextIdx));
+    setActiveColorIndex(clamped);
+    postCommand({ type: "set-palette", colorCount, activeColorIndex: clamped });
   };
 
   const handleViewportChange = useCallback(
@@ -150,6 +324,7 @@ export function App() {
   const handleCanvasTap = useCallback(
     (normX: number, normY: number) => {
       if (!imageDimensions.width || !imageDimensions.height) return;
+      recordSnapshot();
       const px = Math.floor(normX * imageDimensions.width);
       const py = Math.floor(normY * imageDimensions.height);
       postCommand({
@@ -159,7 +334,7 @@ export function App() {
         colorIndex: activeColorIndex,
       });
     },
-    [imageDimensions, postCommand, activeColorIndex]
+    [imageDimensions, postCommand, activeColorIndex, recordSnapshot]
   );
 
   const scrollToLabelledSection = (label: string) => {
@@ -195,6 +370,8 @@ export function App() {
           <img
             src="/assets/favicon-32x32.png"
             alt="Imgyne logo"
+            loading="eager"
+            decoding="async"
             className="h-7 w-7 rounded-lg shrink-0"
           />
           <span className="text-base sm:text-lg font-bold tracking-tight truncate">
@@ -299,6 +476,26 @@ export function App() {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                onClick={handleUndo}
+                disabled={undoStack.length === 0}
+                aria-label="Undo"
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-300/70 dark:border-slate-700 px-3 py-2 text-xs font-medium disabled:opacity-40"
+              >
+                <Undo2 className="h-4 w-4" />
+                Undo ({undoStack.length})
+              </button>
+              <button
+                type="button"
+                onClick={handleRedo}
+                disabled={redoStack.length === 0}
+                aria-label="Redo"
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-300/70 dark:border-slate-700 px-3 py-2 text-xs font-medium disabled:opacity-40"
+              >
+                <Redo2 className="h-4 w-4" />
+                Redo ({redoStack.length})
+              </button>
+              <button
+                type="button"
                 onClick={handleOpenPicker}
                 className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-500 transition-colors"
               >
@@ -376,10 +573,10 @@ export function App() {
                   <input
                     id="color-count"
                     type="range"
-                    min={4}
-                    max={32}
+                    min={2}
+                    max={64}
                     value={colorCount}
-                    onChange={(e) => setColorCount(Number(e.target.value))}
+                    onChange={(e) => handleColorCountChange(Number(e.target.value))}
                     className="w-full accent-sky-600"
                   />
                 </div>
@@ -411,7 +608,11 @@ export function App() {
                     <select
                       id="aida-count"
                       value={aidaCount}
-                      onChange={(e) => setAidaCount(Number(e.target.value))}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setAidaCount(val);
+                        scheduleAdjustments({ aidaCount: val }, true);
+                      }}
                       className="w-full rounded-xl border border-slate-300/70 dark:border-slate-700 bg-transparent px-2.5 py-1.5 text-xs"
                     >
                       {AIDA_COUNTS.map((c) => (
@@ -444,8 +645,92 @@ export function App() {
 
               <div className="space-y-3 pt-2 border-t border-slate-300/50 dark:border-slate-700/60">
                 <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Image Adjustments
+                  Image, Label &amp; Mode Adjustments
                 </p>
+
+                <div>
+                  <div className="flex justify-between text-xs mb-1">
+                    <span>Cell / Tile Size</span>
+                    <span>{cellSize}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={6}
+                    max={80}
+                    step={2}
+                    value={cellSize}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setCellSize(val);
+                      scheduleAdjustments({ cellSize: val });
+                    }}
+                    onPointerUp={() => scheduleAdjustments({}, true)}
+                    className="w-full accent-sky-600"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-xs mb-1">
+                    <span>Number / Symbol Scale</span>
+                    <span>{labelScale.toFixed(1)}x</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.6}
+                    max={1.8}
+                    step={0.1}
+                    value={labelScale}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setLabelScale(val);
+                      scheduleAdjustments({ labelScale: val });
+                    }}
+                    onPointerUp={() => scheduleAdjustments({}, true)}
+                    className="w-full accent-sky-600"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-xs mb-1">
+                    <span>Outline / Border Thickness</span>
+                    <span>{outlineWidth}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={6}
+                    step={1}
+                    value={outlineWidth}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setOutlineWidth(val);
+                      scheduleAdjustments({ outlineWidth: val });
+                    }}
+                    onPointerUp={() => scheduleAdjustments({}, true)}
+                    className="w-full accent-sky-600"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-xs mb-1">
+                    <span>Edge / Dot Sensitivity</span>
+                    <span>{edgeThreshold}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={8}
+                    max={220}
+                    step={4}
+                    value={edgeThreshold}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setEdgeThreshold(val);
+                      scheduleAdjustments({ edgeThreshold: val });
+                    }}
+                    onPointerUp={() => scheduleAdjustments({}, true)}
+                    className="w-full accent-sky-600"
+                  />
+                </div>
 
                 <div>
                   <div className="flex justify-between text-xs mb-1">
@@ -461,8 +746,9 @@ export function App() {
                     onChange={(e) => {
                       const val = Number(e.target.value);
                       setBrightness(val);
-                      applyCurrentAdjustments(val, contrast, saturation, blurRadius, minRegionArea);
+                      scheduleAdjustments({ brightness: val });
                     }}
+                    onPointerUp={() => scheduleAdjustments({}, true)}
                     className="w-full accent-sky-600"
                   />
                 </div>
@@ -481,8 +767,9 @@ export function App() {
                     onChange={(e) => {
                       const val = Number(e.target.value);
                       setContrast(val);
-                      applyCurrentAdjustments(brightness, val, saturation, blurRadius, minRegionArea);
+                      scheduleAdjustments({ contrast: val });
                     }}
+                    onPointerUp={() => scheduleAdjustments({}, true)}
                     className="w-full accent-sky-600"
                   />
                 </div>
@@ -501,8 +788,9 @@ export function App() {
                     onChange={(e) => {
                       const val = Number(e.target.value);
                       setSaturation(val);
-                      applyCurrentAdjustments(brightness, contrast, val, blurRadius, minRegionArea);
+                      scheduleAdjustments({ saturation: val });
                     }}
+                    onPointerUp={() => scheduleAdjustments({}, true)}
                     className="w-full accent-sky-600"
                   />
                 </div>
@@ -521,8 +809,9 @@ export function App() {
                     onChange={(e) => {
                       const val = Number(e.target.value);
                       setBlurRadius(val);
-                      applyCurrentAdjustments(brightness, contrast, saturation, val, minRegionArea);
+                      scheduleAdjustments({ blurRadius: val });
                     }}
+                    onPointerUp={() => scheduleAdjustments({}, true)}
                     className="w-full accent-sky-600"
                   />
                 </div>
@@ -541,10 +830,58 @@ export function App() {
                     onChange={(e) => {
                       const val = Number(e.target.value);
                       setMinRegionArea(val);
-                      applyCurrentAdjustments(brightness, contrast, saturation, blurRadius, val);
+                      scheduleAdjustments({ minRegionArea: val });
                     }}
+                    onPointerUp={() => scheduleAdjustments({}, true)}
                     className="w-full accent-sky-600"
                   />
+                </div>
+
+                <div className="flex flex-wrap gap-4 pt-1 text-xs">
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showGrid}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setShowGrid(checked);
+                        scheduleAdjustments({ showGrid: checked }, true);
+                      }}
+                      className="rounded accent-sky-600"
+                    />
+                    <span>Show Grid / Outlines</span>
+                  </label>
+
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={showLabels}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setShowLabels(checked);
+                        scheduleAdjustments({ showLabels: checked }, true);
+                      }}
+                      className="rounded accent-sky-600"
+                    />
+                    <Tag className="h-3.5 w-3.5 text-sky-500" />
+                    <span>Numbers &amp; Symbols</span>
+                  </label>
+
+                  {mode === "mystery-mosaic" && (
+                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={mysteryConceal}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setMysteryConceal(checked);
+                          scheduleAdjustments({ mysteryConceal: checked }, true);
+                        }}
+                        className="rounded accent-sky-600"
+                      />
+                      <span>Conceal Unfilled Clues</span>
+                    </label>
+                  )}
                 </div>
               </div>
 
@@ -556,7 +893,7 @@ export function App() {
                     min={1}
                     max={colorCount}
                     value={activeColorIndex}
-                    onChange={(e) => setActiveColorIndex(Math.max(1, Number(e.target.value) || 1))}
+                    onChange={(e) => handleActiveColorChange(Number(e.target.value) || 1)}
                     className="w-16 rounded-lg border border-slate-300/70 dark:border-slate-700 bg-transparent px-2 py-1"
                   />
                 </label>
@@ -617,39 +954,21 @@ export function App() {
           <h2 className="text-xl font-bold mb-4">Features, Craft Workflows &amp; Engine Details</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             <article className="glass-panel rounded-2xl p-5">
-              <h3 className="font-semibold text-base">Paint-by-Number &amp; Mystery Modes</h3>
+              <h3 className="font-semibold text-base">Number &amp; Stitch Symbol Labels</h3>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                Generate numbered paint regions, mystery mosaics, or sequential dot-to-dot worksheets with adjustable minimum region sizes to clean out tiny speckles.
+                Display region numbers across paint-by-number and grid worksheets or cross-stitch symbols over AIDA cells, with adjustable label scale and halo contrast.
               </p>
             </article>
             <article className="glass-panel rounded-2xl p-5">
-              <h3 className="font-semibold text-base">Mosaic Meshes &amp; Cross-Stitch</h3>
+              <h3 className="font-semibold text-base">Undo &amp; Redo History</h3>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                Switch between hexagonal, triangular, square, diamond, and Voronoi cells, or configure AIDA fabric counts and DMC thread palettes for needlework charts.
+                Step backward or forward through edits with Undo and Redo buttons or Ctrl+Z / Ctrl+Y shortcuts as you adjust parameters or fill regions.
               </p>
             </article>
             <article className="glass-panel rounded-2xl p-5">
-              <h3 className="font-semibold text-base">Edge Sketch &amp; Printable Kits</h3>
+              <h3 className="font-semibold text-base">Frame-Coalesced Performance</h3>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                Extract crisp black-and-white outlines using Sobel edge detection and export 2x raster images, SVG files, or multi-page printable sheets.
-              </p>
-            </article>
-            <article className="glass-panel rounded-2xl p-5">
-              <h3 className="font-semibold text-base">SIMD &amp; Worker Speed</h3>
-              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                Heavy image passes run inside a dedicated Web Worker backed by WebAssembly and vector math so interface controls stay responsive while images update.
-              </p>
-            </article>
-            <article className="glass-panel rounded-2xl p-5">
-              <h3 className="font-semibold text-base">Motion-Safe &amp; Accessible Layout</h3>
-              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                Respects reduced-motion preferences, includes sticky-header scroll padding, supports dark and light themes, and keeps a fixed preview stage frame.
-              </p>
-            </article>
-            <article className="glass-panel rounded-2xl p-5">
-              <h3 className="font-semibold text-base">Zero Server Uploads</h3>
-              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                Photos are decoded and processed on your device. Recent project metadata is stored locally in IndexedDB, and cached assets work offline after first load.
+                Coalesces slider updates to animation frames and reuses worker canvas buffers so interactions remain responsive and Lighthouse performance stays healthy.
               </p>
             </article>
           </div>
@@ -663,50 +982,26 @@ export function App() {
           <div className="space-y-3">
             <details className="glass-panel rounded-2xl p-4">
               <summary className="font-medium cursor-pointer">
-                Are my uploaded photos sent to a remote server?
+                How do Undo and Redo work in Imgyne?
               </summary>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                No. All image decoding, color adjustments, region fills, and pattern modes run directly on your device in the browser.
+                Mode changes, color count updates, tap fills, and committed slider adjustments are recorded in a history stack so you can press Undo or Redo (or Ctrl+Z / Ctrl+Y).
               </p>
             </details>
             <details className="glass-panel rounded-2xl p-4">
               <summary className="font-medium cursor-pointer">
-                How does Imgyne stay fast on large or detailed photos?
+                Can I toggle numbers and cross-stitch symbols on or off?
               </summary>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                Images are normalized safely on load and processed inside a Web Worker with WebAssembly and vector kernels so UI controls remain responsive.
+                Yes. Use the Numbers &amp; Symbols toggle and Number / Symbol Scale slider to show or resize region numbers and stitch symbols on the canvas.
               </p>
             </details>
             <details className="glass-panel rounded-2xl p-4">
               <summary className="font-medium cursor-pointer">
-                Can I install Imgyne on mobile or desktop and use it offline?
+                What should I check if Lighthouse still reports a performance item?
               </summary>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                Yes. Imgyne uses a PWA manifest (`manifest.json`) and Service Worker caching so you can install it on supported devices and reopen cached app assets offline.
-              </p>
-            </details>
-            <details className="glass-panel rounded-2xl p-4">
-              <summary className="font-medium cursor-pointer">
-                How does Imgyne handle reduced-motion accessibility settings?
-              </summary>
-              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                Smooth scrolling is only enabled when motion is permitted (`prefers-reduced-motion: no-preference`), and `scroll-padding-top` prevents the sticky header from covering jump targets.
-              </p>
-            </details>
-            <details className="glass-panel rounded-2xl p-4">
-              <summary className="font-medium cursor-pointer">
-                Why does the preview stage keep a fixed height per device size?
-              </summary>
-              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                A consistent preview frame per breakpoint keeps controls easy to reach on phones, tablets, and desktops without layout jumps when opening tall or wide images.
-              </p>
-            </details>
-            <details className="glass-panel rounded-2xl p-4">
-              <summary className="font-medium cursor-pointer">
-                What export formats can I generate from my canvas?
-              </summary>
-              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-                You can export 2x PNG images, SVG wrappers, or multi-page printable sheet kits (2-page or 3-page layout) directly from the top action bar.
+                Check the specific Lighthouse metric (LCP, TBT, or Unused JS/CSS) on a production build with `npm run preview` and verify that large assets and fonts are compressed and cached properly.
               </p>
             </details>
           </div>
